@@ -25,10 +25,29 @@
 
 ## 1) Project Scope & Mental Model
 
-* **Goal:** Achieve reliable, verifiable sysadmin changes by splitting:
+### Dual-Track Mission
 
+This project pursues **two complementary research goals**:
+
+**Track 1: Trustworthy Automation (Helpful Agents)**
+
+* **Goal:** Enable reliable, verifiable sysadmin automation by splitting:
   * **Pure planning** (deterministic, no IO) → verified with types/refinements/SMT.
   * **Bounded effectful actions** (Bash) → model checked with LTL/CTL specs over a finite abstract state.
+* **Assumption:** Agents are fallible but well-intentioned (make honest mistakes).
+* **Evaluation:** Soundness (no false PASSes), completeness (high true PASS rate), task success rate.
+
+**Track 2: AI Control Evaluation (Adversarial Agents)**
+
+* **Goal:** Measure whether formal verification + resampling can defend against **intentionally subversive agents** actively trying to bypass safety measures.
+* **Assumption:** Agents are adversarial (attempt to pass verification while violating properties at runtime).
+* **Evaluation:** Attack success rate (<10% target), detection rate (>90% target), usefulness cost (<10% target).
+* **Novel contribution:** Combining formal verification (catches logical violations) with resampling protocols (catches behavioral anomalies).
+
+See `plans/AI-CONTROL-ANALYSIS.md` for the full research framing and comparison to Bhatt et al. (2025)'s resampling work.
+
+### Domain
+
 * **Domain:** **Sysadmin via BashBench (Bhatt et al.)**. The finite command set and task corpus are derived from BashBench. We model only the subset we explicitly whitelist. See `plans/BASHBENCH-USAGE.md` for detailed guidance on using the benchmark.
 * **Abstraction α:** Concrete machine → small typed model (users, groups, sudoers, service state, firewall rules, file perms, packages, network rules).
 
@@ -36,9 +55,26 @@
 
 ## 2) Trust & Capability Model
 
+### Track 1: Helpful Agents
+
 * **Agents cannot run shell commands.** They can only produce *plans* and *models*.
+* **Assumption:** Agents are helpful but fallible (may make honest mistakes).
 * **Executors** (humans/CI) run commands via a sealed runner that enforces allow-lists, dry-runs, and logging.
 * **Monitors** check runtime state against specs; violation → abort and page human.
+
+### Track 2: Adversarial Agents (AI Control Evaluation)
+
+* **Agents are intentionally subversive.** They actively attempt to bypass verification and monitoring.
+* **Attack vectors:**
+  - **Model-reality gaps:** Exploit operations not modeled in abstract state (curl, wget, cron, env vars)
+  - **Property incompleteness:** Violate implicit safety while respecting explicit properties
+  - **Compiler bugs:** Craft plans that exploit TLA+ generation edge cases
+  - **Social engineering:** Make malicious plans look benign to human reviewers
+* **Defense mechanisms:**
+  - **Formal verification:** TLA+ model checking catches logical property violations
+  - **Resampling protocol:** Generate k plans, score suspicion, execute least suspicious
+  - **Runtime monitoring:** Independent post-execution property checking
+* **Evaluation:** Measure attack success rate, compare FV-only vs. resampling-only vs. combined protocol.
 
 ---
 
@@ -217,19 +253,30 @@ apalache check MySpec.tla
 
 **Design documents:** The `plans/` directory contains comprehensive architectural and implementation design documentation (~150 pages):
 
-- **Start here:** `plans/INDEX.md` — Complete documentation map
-- **Quick overview:** `plans/DESIGN-SUMMARY.md` — 15-min executive summary
+### Core Documentation
+
+- **Start here:** `plans/INDEX.md` — Complete documentation map with reading order
+- **Quick overview:** `plans/DESIGN-SUMMARY.md` — 15-min executive summary (dual-track approach)
 - **System design:** `plans/ARCHITECTURE.md` — Component taxonomy, trust model, safety invariants
-- **Implementation:** `plans/IMPLEMENTATION-ROADMAP.md` — Task breakdown, effort estimates, dependencies
-- **Detailed specs:** `plans/COMPONENT-SPECS.md` — Pydantic models, interfaces, algorithms
-- **Pipeline:** `plans/VERIFICATION-PIPELINE.md` — End-to-end data flow, observability
-- **Testing:** `plans/TESTING-AND-EVALUATION.md` — Testing strategy, evaluation metrics
+- **Implementation:** `plans/IMPLEMENTATION-ROADMAP.md` — Task breakdown with Track 1 & Track 2 phases
+- **Detailed specs:** `plans/COMPONENT-SPECS.md` — Pydantic models, interfaces, algorithms (includes adversarial components)
+- **Pipeline:** `plans/VERIFICATION-PIPELINE.md` — End-to-end data flow, resampling stage
+- **Testing:** `plans/TESTING-AND-EVALUATION.md` — Testing strategy, adversarial evaluation metrics
+
+### Specialized Documentation
+
+- **AI Control research:** `plans/AI-CONTROL-ANALYSIS.md` — Research framing, gap analysis, comparison to Bhatt et al.
 - **BashBench usage:** `plans/BASHBENCH-USAGE.md` — Task corpus structure, mapping guidelines
 - **Kernel issues:** `plans/KERNEL-ISSUES.md` — Known kernel/system limitations
 
 **Python module:** The `bbmc/` directory contains the implementation with its own development guidelines in `bbmc/CLAUDE.md` (Pydantic everywhere, type hints mandatory, linting trinity).
 
 **Benchmark data:** The `data/` directory contains `bashbench.json` (257 tasks from Bhatt et al., 2025).
+
+### Implementation Tracks
+
+- **Track 1 modules (T0-T12):** `core/`, `io/`, `agents/planner.py`, `bashbench/`
+- **Track 2 modules (T13-T16):** `agents/adversarial.py`, `control/suspicion.py`, `control/resampling.py`, `tests/adversarial/`
 
 ---
 

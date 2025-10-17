@@ -10,15 +10,16 @@ This directory contains the complete design documentation for the BashBench Mode
 
 **New to the project?** Read in this order:
 
-1. **[DESIGN-SUMMARY.md](DESIGN-SUMMARY.md)** — 10-minute executive overview
-2. **[ARCHITECTURE.md](ARCHITECTURE.md)** — System architecture and component taxonomy
-3. **[IMPLEMENTATION-ROADMAP.md](IMPLEMENTATION-ROADMAP.md)** — Concrete tasks and timelines
+1. **[DESIGN-SUMMARY.md](DESIGN-SUMMARY.md)** — 10-minute executive overview (dual-track approach)
+2. **[AI-CONTROL-ANALYSIS.md](AI-CONTROL-ANALYSIS.md)** — Research framing and AI Control connection
+3. **[ARCHITECTURE.md](ARCHITECTURE.md)** — System architecture and component taxonomy
+4. **[IMPLEMENTATION-ROADMAP.md](IMPLEMENTATION-ROADMAP.md)** — Concrete tasks and timelines (Track 1 & Track 2)
 
 **Ready to implement?** Dive into:
 
-4. **[COMPONENT-SPECS.md](COMPONENT-SPECS.md)** — Detailed Pydantic models and interfaces
-5. **[VERIFICATION-PIPELINE.md](VERIFICATION-PIPELINE.md)** — End-to-end data flow
-6. **[TESTING-AND-EVALUATION.md](TESTING-AND-EVALUATION.md)** — Testing strategy and metrics
+5. **[COMPONENT-SPECS.md](COMPONENT-SPECS.md)** — Detailed Pydantic models (includes adversarial components)
+6. **[VERIFICATION-PIPELINE.md](VERIFICATION-PIPELINE.md)** — End-to-end data flow (includes resampling stage)
+7. **[TESTING-AND-EVALUATION.md](TESTING-AND-EVALUATION.md)** — Testing strategy and adversarial evaluation metrics
 
 ---
 
@@ -34,6 +35,21 @@ This directory contains the complete design documentation for the BashBench Mode
 - Success criteria
 
 **Read this first if:** You want to understand the project in 15 minutes.
+
+---
+
+### [AI-CONTROL-ANALYSIS.md](AI-CONTROL-ANALYSIS.md)
+**Audience:** Researchers, AI safety community, grant reviewers
+**Purpose:** Detailed analysis of how BBMC relates to AI Control research and Bhatt et al. (2025)'s work on resampling
+**Key sections:**
+- Summary of Bhatt et al. (2025) — BashBench as adversarial evaluation framework
+- Current BBMC design analysis — Track 1 (helpful agents) vs. Track 2 (adversarial)
+- Critical gaps in current design (no adversarial evaluation, no resampling, limited threat model)
+- Research opportunities — Dual-track approach combining FV + resampling
+- Proposed evaluation framework — Attack success rate, detection rate, usefulness cost
+- Strategic questions and recommendations
+
+**Read this if:** You want to understand the AI Control research contribution, or you're evaluating whether this work fits the AI safety research landscape.
 
 ---
 
@@ -166,6 +182,8 @@ IMPLEMENTATION-ROADMAP.md
 
 ## Cross-References
 
+### Track 1: Helpful Agent Components
+
 | Concept | Primary Doc | Also See |
 |---------|-------------|----------|
 | **AbstractState** | COMPONENT-SPECS.md §1 | ARCHITECTURE.md §1.1.1 |
@@ -178,6 +196,19 @@ IMPLEMENTATION-ROADMAP.md
 | **Verification Pipeline** | VERIFICATION-PIPELINE.md §1-2 | ARCHITECTURE.md §2 |
 | **Testing Strategy** | TESTING-AND-EVALUATION.md | All docs (§Testing sections) |
 | **BashBench Integration** | BASHBENCH-USAGE.md | ARCHITECTURE.md §1.4 |
+
+### Track 2: Adversarial Control Components
+
+| Concept | Primary Doc | Also See |
+|---------|-------------|----------|
+| **AI Control Research** | AI-CONTROL-ANALYSIS.md | DESIGN-SUMMARY.md, CLAUDE.md §1 |
+| **Adversarial Agent** | COMPONENT-SPECS.md §5 | ARCHITECTURE.md §1.3.3, IMPLEMENTATION-ROADMAP.md T13 |
+| **Suspicion Scorer** | COMPONENT-SPECS.md §6 | ARCHITECTURE.md §1.4.1, IMPLEMENTATION-ROADMAP.md T14 |
+| **Resampling Coordinator** | COMPONENT-SPECS.md §7 | ARCHITECTURE.md §1.4.2, IMPLEMENTATION-ROADMAP.md T15 |
+| **Resampling Stage** | VERIFICATION-PIPELINE.md §Stage 3.5 | AI-CONTROL-ANALYSIS.md §Resampling Protocol |
+| **Attack Success Rate** | TESTING-AND-EVALUATION.md §7.2.1 | AI-CONTROL-ANALYSIS.md §Evaluation Framework |
+| **Usefulness Cost** | TESTING-AND-EVALUATION.md §7.2.3 | AI-CONTROL-ANALYSIS.md §Research Opportunities |
+| **Attack Vectors** | TESTING-AND-EVALUATION.md §5.3.1 | AI-CONTROL-ANALYSIS.md §Attack Vector Catalog |
 
 ---
 
