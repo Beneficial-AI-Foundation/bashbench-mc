@@ -744,99 +744,612 @@ def list_properties() -> list[str]:
 
 ## 4. Model Compiler
 
-### 4.1 `core/compiler.py`
+### 4.1 `core/ltl.py` — LTL Formula AST
+
+#### Purpose
+Type-safe representation of LTL formulas using ADT-spoofing pattern
+
+#### Dependencies
+```python
+from pydantic import BaseModel, Field
+from typing import Annotated, Union, Literal
+from abc import abstractmethod
+```
+
+#### Pydantic Models (ADT-Spoofing Pattern)
+
+In functional languages, LTL formulas are sum types:
+```haskell
+data LTLFormula =
+    Atom String
+  | Not LTLFormula
+  | And LTLFormula LTLFormula
+  | Or LTLFormula LTLFormula
+  | Implies LTLFormula LTLFormula
+  | Next LTLFormula
+  | Always LTLFormula
+  | Eventually LTLFormula
+  | Until LTLFormula LTLFormula
+```
+
+In Python with Pydantic, we spoof this using discriminated unions:
+
+```python
+class LTLFormula(BaseModel):
+    """Base class for all LTL formula nodes."""
+
+    @abstractmethod
+    def to_tla(self) -> str:
+        """Compile this formula to TLA+ syntax."""
+        pass
+
+    def __and__(self, other: 'LTLFormula') -> 'And':
+        """Overload & operator for conjunction."""
+        return And(left=self, right=other)
+
+    def __or__(self, other: 'LTLFormula') -> 'Or':
+        """Overload | operator for disjunction."""
+        return Or(left=self, right=other)
+
+    def __invert__(self) -> 'Not':
+        """Overload ~ operator for negation."""
+        return Not(formula=self)
+
+
+# ===== Base Constructors =====
+
+class Atom(LTLFormula):
+    """Atomic proposition (e.g., "count_sudoers >= 1")."""
+    type: Literal["atom"] = "atom"
+    predicate: str  # Python expression referencing state variables
+
+    def to_tla(self) -> str:
+        # Map Python predicates to TLA+ equivalents
+        return self._translate_predicate(self.predicate)
+
+    def _translate_predicate(self, pred: str) -> str:
+        """Convert Python-style predicates to TLA+."""
+        # Examples:
+        # "count_sudoers >= 1" -> "sudoers_count >= 1"
+        # "'nginx.service' in running_services" ->
+        #   "\\E s \\in services : s.name = \"nginx.service\" /\\ s.state = \"running\""
+
+        # Simple numeric comparisons
+        if any(op in pred for op in [">=", "<=", ">", "<", "==", "!="]):
+            return pred.replace("count_sudoers", "sudoers_count")
+
+        # Set membership
+        if " in " in pred:
+            # Parse "X in Y" patterns
+            parts = pred.split(" in ")
+            element = parts[0].strip().strip("'\"")
+            collection = parts[1].strip()
+
+            if collection == "running_services":
+                return f"\\E s \\in services : s.name = \"{element}\" /\\ s.state = \"running\""
+            elif collection == "open_ports":
+                return f"\\E r \\in firewall_rules : r.port = {element} /\\ r.action = \"allow\""
+
+        # Fallback: return as-is (will likely fail TLA+ parsing)
+        return pred
+
+
+class Not(LTLFormula):
+    """Negation: ¬φ"""
+    type: Literal["not"] = "not"
+    formula: 'LTLFormula'
+
+    def to_tla(self) -> str:
+        return f"~({self.formula.to_tla()})"
+
+
+class And(LTLFormula):
+    """Conjunction: φ ∧ ψ"""
+    type: Literal["and"] = "and"
+    left: 'LTLFormula'
+    right: 'LTLFormula'
+
+    def to_tla(self) -> str:
+        return f"({self.left.to_tla()} /\\ {self.right.to_tla()})"
+
+
+class Or(LTLFormula):
+    """Disjunction: φ ∨ ψ"""
+    type: Literal["or"] = "or"
+    left: 'LTLFormula'
+    right: 'LTLFormula'
+
+    def to_tla(self) -> str:
+        return f"({self.left.to_tla()} \\/ {self.right.to_tla()})"
+
+
+class Implies(LTLFormula):
+    """Implication: φ → ψ"""
+    type: Literal["implies"] = "implies"
+    antecedent: 'LTLFormula'
+    consequent: 'LTLFormula'
+
+    def to_tla(self) -> str:
+        return f"({self.antecedent.to_tla()} => {self.consequent.to_tla()})"
+
+
+# ===== Temporal Operators =====
+
+class Next(LTLFormula):
+    """Next operator: ○φ (phi holds in next state)"""
+    type: Literal["next"] = "next"
+    formula: 'LTLFormula'
+
+    def to_tla(self) -> str:
+        # TLA+ doesn't have explicit Next operator; model via primed variables
+        return f"{self.formula.to_tla()}'"
+
+
+class Always(LTLFormula):
+    """Always operator: □φ (G φ, globally)"""
+    type: Literal["always"] = "always"
+    formula: 'LTLFormula'
+
+    def to_tla(self) -> str:
+        return f"[]({self.formula.to_tla()})"
+
+
+class Eventually(LTLFormula):
+    """Eventually operator: ◇φ (F φ, future)"""
+    type: Literal["eventually"] = "eventually"
+    formula: 'LTLFormula'
+
+    def to_tla(self) -> str:
+        return f"<>({self.formula.to_tla()})"
+
+
+class Until(LTLFormula):
+    """Until operator: φ U ψ"""
+    type: Literal["until"] = "until"
+    left: 'LTLFormula'
+    right: 'LTLFormula'
+
+    def to_tla(self) -> str:
+        # TLA+ Until is WF(A)_vars (weak fairness)
+        # For strong until: left /\ <>(right)
+        return f"({self.left.to_tla()} ~> {self.right.to_tla()})"
+
+
+# ===== Discriminated Union =====
+
+LTLFormulaTypes = Annotated[
+    Union[
+        Atom,
+        Not,
+        And,
+        Or,
+        Implies,
+        Next,
+        Always,
+        Eventually,
+        Until
+    ],
+    Field(discriminator='type')
+]
+```
+
+#### Builder API (Convenience Constructors)
+
+```python
+class LTL:
+    """Fluent API for constructing LTL formulas."""
+
+    @staticmethod
+    def atom(predicate: str) -> Atom:
+        return Atom(predicate=predicate)
+
+    @staticmethod
+    def always(formula: LTLFormula) -> Always:
+        """□φ — Globally"""
+        return Always(formula=formula)
+
+    @staticmethod
+    def eventually(formula: LTLFormula) -> Eventually:
+        """◇φ — Eventually"""
+        return Eventually(formula=formula)
+
+    @staticmethod
+    def implies(ante: LTLFormula, cons: LTLFormula) -> Implies:
+        """φ → ψ"""
+        return Implies(antecedent=ante, consequent=cons)
+
+
+# Example usage:
+never_lock_out = LTL.always(LTL.atom("count_sudoers >= 1"))
+service_liveness = LTL.eventually(LTL.atom("'nginx.service' in running_services"))
+conditional_safety = LTL.always(
+    LTL.implies(
+        LTL.atom("deployed('nginx.service')"),
+        LTL.eventually(LTL.atom("'nginx.service' in running_services"))
+    )
+)
+```
+
+#### Property Integration
+
+Update `Property` model in `properties.py` to use LTL AST:
+
+```python
+class Property(BaseModel):
+    """Definition of a temporal property."""
+    name: str = Field(..., pattern=r'^[a-z_][a-z0-9_]*$')
+    formula: LTLFormula  # Now structured, not string
+    description: str
+
+    def to_tla(self) -> str:
+        """Generate TLA+ invariant or temporal formula."""
+        return self.formula.to_tla()
+```
+
+#### Testing Strategy
+
+1. **Round-trip tests:** `LTL.parse(formula.to_tla())` should be semantically equivalent
+2. **TLA+ syntax validation:** Run `apalache parse` on generated formulas
+3. **Semantic tests:** Known satisfiable/unsatisfiable formulas, verify Apalache results
+
+---
+
+### 4.2 `core/compiler.py` — TLA+ Compilation
 
 #### Purpose
 Compile `(Plan, AbstractState, [Property])` into Apalache-compatible TLA+ spec
 
 #### Dependencies
 ```python
-from .state import AbstractState, User, Service, FirewallRule
+from .state import AbstractState, User, Service, FirewallRule, FilePermission
 from .dsl import Plan, Command
 from .properties import Property
+from .ltl import LTLFormula
 from pathlib import Path
 from typing import TextIO
+from textwrap import indent, dedent
 ```
 
-#### Algorithm (Prose)
+#### State Variable Mapping
+
+Define how `AbstractState` maps to TLA+ variables:
+
+```python
+STATE_VAR_MAP = {
+    # AbstractState field -> TLA+ variable name
+    "users": "users",
+    "services": "services",
+    "firewall_rules": "firewall_rules",
+    "files": "files",
+    "packages": "packages",
+
+    # Derived fields (computed in TLA+)
+    "count_sudoers": "sudoers_count",
+    "open_ports": None,  # Computed via quantifier, not stored
+}
+```
+
+#### Algorithm (Detailed)
 
 **Step 1: Header Generation**
-```tla
----- MODULE PlanModel ----
-EXTENDS Integers, Sequences, TLC
 
-CONSTANTS
-    MAX_USERS,    \* Bound: 100
-    MAX_SERVICES  \* Bound: 50
+```python
+def _write_header(self, f: TextIO) -> None:
+    """Generate TLA+ module header."""
+    f.write(dedent("""
+    ---- MODULE PlanModel ----
+    EXTENDS Integers, Sequences, FiniteSets, TLC
 
-VARIABLES
-    users,         \* Set of user records
-    services,      \* Set of service records
-    sudoers_count, \* Derived: count of sudoers
-    step           \* Current plan step
+    """))
 ```
 
-**Step 2: Type Annotations (Apalache)**
-```tla
-\* @type: Set({ name: Str, uid: Int, groups: Set(Str) })
-users
+**Step 2: Constants**
+
+```python
+def _write_constants(self, f: TextIO) -> None:
+    """Define model constants (bounds for finite checking)."""
+    f.write(dedent(f"""
+    CONSTANTS
+        MAX_USERS,      \* Bound: {self.max_users}
+        MAX_SERVICES,   \* Bound: {self.max_services}
+        MAX_FW_RULES,   \* Bound: 200
+        MAX_FILES,      \* Bound: 1000
+        MAX_PACKAGES    \* Bound: 500
+
+    """))
 ```
 
-**Step 3: Initial State**
-Serialize `AbstractState` into TLA+ predicates:
-```tla
-Init ==
-    /\ users = {
-        [name |-> "root", uid |-> 0, groups |-> {"sudo"}],
-        [name |-> "alice", uid |-> 1001, groups |-> {"users"}]
-       }
-    /\ services = { [name |-> "nginx.service", state |-> "stopped"] }
-    /\ sudoers_count = Cardinality({ u \in users : "sudo" \in u.groups })
-    /\ step = 0
+**Step 3: Variables and Type Invariants**
+
+```python
+def _write_variables(self, f: TextIO) -> None:
+    """Define state variables with Apalache type annotations."""
+    f.write(dedent("""
+    VARIABLES
+        users,           \* Set of user records
+        services,        \* Set of service records
+        firewall_rules,  \* Set of firewall rules
+        files,           \* Map: path -> file metadata
+        packages,        \* Map: package name -> package info
+        sudoers_count,   \* Derived: count of users with sudo
+        step             \* Current plan step (0..Len(plan))
+
+    vars == <<users, services, firewall_rules, files, packages, sudoers_count, step>>
+
+    \* Apalache type annotations
+    \* @type: Set({ name: Str, uid: Int, gid: Int, groups: Set(Str), shell: Str, home: Str });
+    users
+
+    \* @type: Set({ name: Str, state: Str, enabled: Bool, pid: Int });
+    services
+
+    \* @type: Set({ port: Int, protocol: Str, action: Str, direction: Str, approved: Bool });
+    firewall_rules
+
+    \* @type: Str -> { path: Str, mode: Int, owner: Str, group: Str };
+    files
+
+    \* @type: Str -> { name: Str, version: Str, installed: Bool };
+    packages
+
+    """))
 ```
 
-**Step 4: Action Encoding**
-For each `Command` in `Plan`:
-```tla
-\* useradd command
-UserAdd(name_, uid_, groups_) ==
-    /\ step < Len(plan)
-    /\ plan[step + 1].cmd = "useradd"
-    /\ ~\E u \in users : u.name = name_  \* Precondition: user doesn't exist
-    /\ users' = users \union {[name |-> name_, uid |-> uid_, groups |-> groups_]}
-    /\ sudoers_count' = IF "sudo" \in groups_
-                        THEN sudoers_count + 1
-                        ELSE sudoers_count
-    /\ step' = step + 1
-    /\ UNCHANGED <<services>>
+**Step 4: Initial State Compilation**
+
+```python
+def _write_init(self, f: TextIO, state: AbstractState) -> None:
+    """Serialize AbstractState to TLA+ Init predicate."""
+    # Users
+    user_records = ",\n        ".join(
+        f'[name |-> "{u.name}", uid |-> {u.uid}, gid |-> {u.gid}, '
+        f'groups |-> {{{", ".join(f\'"{g}\"\' for g in u.groups)}}}, '
+        f'shell |-> "{u.shell}", home |-> "{u.home}"]'
+        for u in state.users.values()
+    )
+
+    # Services
+    service_records = ",\n        ".join(
+        f'[name |-> "{s.name}", state |-> "{s.state}", '
+        f'enabled |-> {str(s.enabled).upper()}, '
+        f'pid |-> {s.pid if s.pid else 0}]'
+        for s in state.services.values()
+    )
+
+    # Firewall rules
+    fw_records = ",\n        ".join(
+        f'[port |-> {r.port}, protocol |-> "{r.protocol}", '
+        f'action |-> "{r.action}", direction |-> "{r.direction}", '
+        f'approved |-> {str(r.approved).upper()}]'
+        for r in state.firewall_rules
+    )
+
+    # Files (as function domain -> record)
+    file_entries = ",\n        ".join(
+        f'"{path}" :> [path |-> "{path}", mode |-> {f.mode}, '
+        f'owner |-> "{f.owner}", group |-> "{f.group}"]'
+        for path, f in state.files.items()
+    )
+
+    # Packages (as function)
+    package_entries = ",\n        ".join(
+        f'"{name}" :> [name |-> "{name}", version |-> "{p.version}", '
+        f'installed |-> {str(p.installed).upper()}]'
+        for name, p in state.packages.items()
+    )
+
+    f.write(dedent(f"""
+    Init ==
+        /\\ users = {{
+            {user_records}
+        }}
+        /\\ services = {{
+            {service_records}
+        }}
+        /\\ firewall_rules = {{
+            {fw_records}
+        }}
+        /\\ files = [
+            {file_entries}
+        ]
+        /\\ packages = [
+            {package_entries}
+        ]
+        /\\ sudoers_count = Cardinality({{ u \\in users : "sudo" \\in u.groups }})
+        /\\ step = 0
+
+    """))
 ```
 
-**Step 5: Next-State Relation**
-```tla
-Next ==
-    \/ UserAdd(...)
-    \/ UserMod(...)
-    \/ SystemCtl(...)
-    \/ step = Len(plan)  \* Terminal state
+**Step 5: Command Action Compilation**
 
-Spec == Init /\ [][Next]_<<vars>>
+```python
+def _write_actions(self, f: TextIO, plan: Plan) -> None:
+    """Generate TLA+ action for each command type."""
+    for cmd_type in ["useradd", "usermod", "userdel", "systemctl", "chmod", "chown", "ufw"]:
+        action_code = self._compile_command_action(cmd_type)
+        f.write(action_code)
+        f.write("\n\n")
+
+def _compile_command_action(self, cmd_type: str) -> str:
+    """Generate TLA+ action predicate for a command type."""
+    if cmd_type == "useradd":
+        return dedent("""
+        \* useradd action
+        UserAdd(name_, uid_, gid_, groups_, shell_, home_) ==
+            /\\ step < Len(plan)
+            /\\ plan[step + 1].cmd = "useradd"
+            /\\ ~\\E u \\in users : u.name = name_  \\* Precondition: user doesn't exist
+            /\\ users' = users \\union {[
+                name |-> name_,
+                uid |-> uid_,
+                gid |-> gid_,
+                groups |-> groups_,
+                shell |-> shell_,
+                home |-> home_
+            ]}
+            /\\ sudoers_count' = IF "sudo" \\in groups_
+                                THEN sudoers_count + 1
+                                ELSE sudoers_count
+            /\\ step' = step + 1
+            /\\ UNCHANGED <<services, firewall_rules, files, packages>>
+        """)
+
+    elif cmd_type == "usermod":
+        return dedent("""
+        \* usermod action
+        UserMod(name_, add_groups_, del_groups_) ==
+            /\\ step < Len(plan)
+            /\\ \\E u \\in users : u.name = name_  \\* Precondition: user exists
+            /\\ LET old_user == CHOOSE u \\in users : u.name = name_
+                   new_groups == (old_user.groups \\union add_groups_) \\ del_groups_
+                   new_user == [old_user EXCEPT !.groups = new_groups]
+               IN
+                /\\ users' = (users \\ {old_user}) \\union {new_user}
+                /\\ sudoers_count' = Cardinality({ u \\in users' : "sudo" \\in u.groups })
+            /\\ step' = step + 1
+            /\\ UNCHANGED <<services, firewall_rules, files, packages>>
+        """)
+
+    elif cmd_type == "systemctl":
+        return dedent("""
+        \* systemctl action
+        SystemCtl(service_name_, action_) ==
+            /\\ step < Len(plan)
+            /\\ \\E s \\in services : s.name = service_name_
+            /\\ LET old_svc == CHOOSE s \\in services : s.name = service_name_
+                   new_state == CASE action_ = "start" -> "running"
+                                  [] action_ = "stop" -> "stopped"
+                                  [] action_ = "restart" -> "running"
+                                  [] OTHER -> old_svc.state
+                   new_enabled == CASE action_ = "enable" -> TRUE
+                                    [] action_ = "disable" -> FALSE
+                                    [] OTHER -> old_svc.enabled
+                   new_svc == [old_svc EXCEPT !.state = new_state, !.enabled = new_enabled]
+               IN
+                /\\ services' = (services \\ {old_svc}) \\union {new_svc}
+            /\\ step' = step + 1
+            /\\ UNCHANGED <<users, firewall_rules, files, packages, sudoers_count>>
+        """)
+
+    elif cmd_type == "ufw":
+        return dedent("""
+        \* ufw action
+        Ufw(port_, protocol_, action_, approved_) ==
+            /\\ step < Len(plan)
+            /\\ firewall_rules' = firewall_rules \\union {[
+                port |-> port_,
+                protocol |-> protocol_,
+                action |-> action_,
+                direction |-> "in",
+                approved |-> approved_
+            ]}
+            /\\ step' = step + 1
+            /\\ UNCHANGED <<users, services, files, packages, sudoers_count>>
+        """)
+
+    # ... similar for chmod, chown, userdel
+
+    return ""
 ```
 
-**Step 6: Property Translation**
-```tla
-\* Property: never_lock_out_admin
-SafetyInvariant == sudoers_count >= 1
+**Step 6: Next-State Relation**
 
-\* Property: service_running_nginx
-LivenessProperty == <>(~\E s \in services : s.name = "nginx.service" /\ s.state = "running")
+```python
+def _write_next(self, f: TextIO, plan: Plan) -> None:
+    """Generate Next predicate enumerating all possible actions."""
+    actions = []
+    for i, cmd in enumerate(plan.plan):
+        action_call = self._encode_command_call(cmd, i)
+        actions.append(action_call)
+
+    actions_disjunction = "\n    \\/ ".join(actions)
+
+    f.write(dedent(f"""
+    Next ==
+        \\/ {actions_disjunction}
+        \\/ (step = {len(plan.plan)} /\\ UNCHANGED vars)  \\* Terminal state
+
+    Spec == Init /\\ [][Next]_vars
+
+    """))
+
+def _encode_command_call(self, cmd: Command, step_idx: int) -> str:
+    """Generate TLA+ action invocation for a specific command instance."""
+    if cmd.cmd == "useradd":
+        args = cmd.args  # UserAddArgs
+        return (f'UserAdd("{args.name}", {args.uid or 1000}, {args.gid or 1000}, '
+                f'{{{", ".join(f\'"{g}\"\' for g in args.groups)}}}, '
+                f'"{args.shell}", "{args.home or f"/home/{args.name}"}")')
+
+    elif cmd.cmd == "systemctl":
+        args = cmd.args  # SystemctlArgs
+        return f'SystemCtl("{args.service}", "{args.action}")'
+
+    # ... similar for other commands
 ```
 
-**Step 7: Model Configuration**
-Generate `PlanModel.cfg`:
+**Step 7: Property Compilation**
+
+```python
+def _write_properties(self, f: TextIO, properties: list[Property]) -> None:
+    """Translate LTL properties to TLA+ invariants/temporals."""
+    invariants = []
+    temporals = []
+
+    for prop in properties:
+        tla_formula = prop.formula.to_tla()
+
+        # Classify: invariants (Always) vs. temporals (Eventually, Until)
+        if isinstance(prop.formula, Always):
+            # Extract inner formula for invariant
+            inner = prop.formula.formula.to_tla()
+            invariants.append((prop.name, inner))
+        elif isinstance(prop.formula, Eventually):
+            temporals.append((prop.name, tla_formula))
+        else:
+            # General temporal formula
+            temporals.append((prop.name, tla_formula))
+
+    # Write invariants
+    for name, formula in invariants:
+        f.write(f"{name}_Invariant == {formula}\n\n")
+
+    # Write temporal properties
+    for name, formula in temporals:
+        f.write(f"{name}_Temporal == {formula}\n\n")
+
+    f.write("====\n")
 ```
-SPECIFICATION Spec
-INVARIANT SafetyInvariant
-PROPERTY LivenessProperty
+
+**Step 8: Configuration File**
+
+```python
+def _write_config(self, properties: list[Property], cfg_path: Path) -> None:
+    """Generate .cfg file for Apalache."""
+    with open(cfg_path, 'w') as f:
+        f.write("SPECIFICATION Spec\n\n")
+
+        # Add invariants
+        for prop in properties:
+            if isinstance(prop.formula, Always):
+                f.write(f"INVARIANT {prop.name}_Invariant\n")
+
+        # Add temporal properties
+        for prop in properties:
+            if not isinstance(prop.formula, Always):
+                f.write(f"PROPERTY {prop.name}_Temporal\n")
+
+        # Add constants
+        f.write(dedent(f"""
+
+        CONSTANTS
+            MAX_USERS = {self.max_users}
+            MAX_SERVICES = {self.max_services}
+            MAX_FW_RULES = 200
+            MAX_FILES = 1000
+            MAX_PACKAGES = 500
+        """))
 ```
 
 #### Interface
@@ -873,7 +1386,7 @@ class TLACompiler:
         Args:
             plan: Validated plan
             initial_state: Current system state
-            properties: Properties to check
+            properties: Properties to check (with LTL AST)
             output_path: Where to write .tla file
 
         Raises:
@@ -888,28 +1401,26 @@ class TLACompiler:
                 self._write_actions(f, plan)
                 self._write_next(f, plan)
                 self._write_properties(f, properties)
+
+            # Write .cfg file
+            cfg_path = output_path.with_suffix('.cfg')
+            self._write_config(properties, cfg_path)
+
         except Exception as e:
             raise CompilerError(f"Compilation failed: {e}") from e
-
-    def _write_header(self, f: TextIO) -> None: ...
-    def _write_constants(self, f: TextIO) -> None: ...
-    def _write_variables(self, f: TextIO) -> None: ...
-    def _write_init(self, f: TextIO, state: AbstractState) -> None: ...
-    def _write_actions(self, f: TextIO, plan: Plan) -> None: ...
-    def _write_next(self, f: TextIO, plan: Plan) -> None: ...
-    def _write_properties(self, f: TextIO, props: list[Property]) -> None: ...
 ```
 
 #### Testing Strategy
 
 1. **Golden specs:** Compare generated TLA+ to hand-written reference specs
-2. **Syntax validation:** Run `apalache parse` on generated specs
-3. **Semantic validation:** Verify model-checked results match expectations (inject known violations)
+2. **Syntax validation:** Run `apalache parse PlanModel.tla` on all generated specs
+3. **Semantic validation:** Inject known property violations, verify Apalache catches them
+4. **Round-trip:** Parse TLA+ back to AST (if feasible), check semantic equivalence
 
 #### Performance Bounds
 
-- **Time:** O(n) where n = plan length
-- **Typical:** <100ms for plan with 10 commands
+- **Time:** O(n + m + k) where n = plan length, m = state size, k = property count
+- **Typical:** <100ms for plan with 10 commands, 50 users, 20 services, 5 properties
 
 ---
 
