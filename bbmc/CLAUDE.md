@@ -28,6 +28,7 @@ This codebase operates at the intersection of formal verification and runtime ex
 * **No `Any` without justification.** If you must use `Any`, leave a comment explaining why the type cannot be narrowed.
 * **Use `typing` constructs liberally:** `Protocol`, `TypedDict`, `Literal`, `TypeVar`, `Generic`, `Annotated`.
 * **Prefer immutable types** where possible: `tuple` over `list`, `frozenset` over `set`, `Mapping` over `dict` in signatures.
+* Notice we're in Python>=3.13, so you can use `type A = ...` and other aspects of the current era of python
 
 ---
 
@@ -84,7 +85,22 @@ uv run ruff format && uv run ruff check --fix && uv run ty check
 * **Testing:**
   - Pure code → property-based tests (Hypothesis) + unit tests
   - Effectful code → integration tests with mocks/fixtures
-  - Use `pytest` exclusively; leverage `pytest-xvs` for debugging
+  - Use `pytest` exclusively; leverage `pytest -xvs` for debugging
+
+And remember: we like `src/tests` rather than `tests` as sibling to `src`.
+
+* **Scripts & CLI Tools:**
+  - All executable scripts go in `src/scripts/`
+  - Each script must have a `main()` function as the entry point
+  - Register scripts in `pyproject.toml` under `[project.scripts]`:
+    ```toml
+    [project.scripts]
+    example-plan = "scripts.example_plan:main"
+    verify-plan = "scripts.verify_plan:main"
+    ```
+  - Run scripts via `uv run <command>` (e.g., `uv run example-plan`)
+  - **Never** call scripts directly with `python src/scripts/foo.py` in documentation or CI
+  - Scripts should use `if __name__ == "__main__": main()` for backwards compatibility
 
 * **No hidden state:** Avoid module-level mutable globals. Pass dependencies explicitly or use dependency injection (Pydantic AI supports this).
 

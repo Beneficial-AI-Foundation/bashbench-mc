@@ -33,6 +33,75 @@ How do we **know** this system is safe? Not via intuition or code review, but th
 
 ---
 
+## 1.1. Test Suite Organization
+
+**Convention:** Tests live in `src/tests/`, following the `src/tests` layout (not `tests/` as sibling to `src/`). This ensures tests are part of the source tree for better discoverability and package integration.
+
+**Directory structure:**
+
+```
+src/
+├── bbmc/                 # Main package
+│   ├── core/            # Core modules (state, DSL, LTL, compiler, properties)
+│   ├── io/              # IO boundary (snapshot, modelchecker)
+│   ├── agents/          # Agent modules (planner, adversarial)
+│   ├── bashbench/       # BashBench integration (loader, mapper)
+│   └── control/         # Control modules (resampling, suspicion)
+├── scripts/             # Example scripts and utilities
+└── tests/               # ✨ Test suite (src/tests convention)
+    ├── core/            # Core module tests (state, dsl, properties, compiler)
+    ├── io/              # IO module tests (snapshot, executor, monitor)
+    ├── integration/     # End-to-end integration tests
+    ├── bashbench/       # BashBench-specific tests
+    ├── adversarial/     # Track 2 adversarial evaluation tests
+    └── fixtures/        # Test fixtures and golden files
+        ├── plans/       # Example YAML plans
+        ├── states/      # Example state snapshots
+        ├── tla_specs/   # Golden TLA+ specifications
+        └── bashbench_mappings/  # Task mapping fixtures
+```
+
+**Commands:**
+
+```bash
+# Run all tests with coverage
+uv run pytest src/tests/ -xvs --cov=src/bbmc --cov-report=term-missing
+
+# Run specific test suite
+uv run pytest src/tests/core/ -v
+uv run pytest src/tests/integration/ -v
+uv run pytest src/tests/adversarial/ -v
+
+# Run linting trinity (pre-commit checks)
+uv run ruff format && uv run ruff check --fix && uv run ty check
+
+# Run example TLA+ compilation script
+uv run python src/scripts/example_plan.py
+```
+
+**Output artifacts:**
+
+- Generated TLA+ specs: `artifacts/` (gitignored)
+- BashBench data: `data/bashbench.json`, `data/bashbench_map.json`
+- Test coverage reports: `.coverage`, `htmlcov/`
+
+**Test discovery:** Pytest automatically discovers tests in `src/tests/` via configuration in `pyproject.toml`:
+
+```toml
+[tool.pytest.ini_options]
+testpaths = ["src/tests"]
+python_files = "test_*.py"
+python_classes = "Test*"
+python_functions = "test_*"
+```
+
+**Status:** As of Track A completion:
+- ✅ 39/39 tests passing in `src/tests/core/`
+- ✅ Core module coverage: state.py (92%), dsl.py (95%), properties.py (95%)
+- ✅ Linting trinity clean (ruff format, ruff check, ty check)
+
+---
+
 ## 2. Unit Testing
 
 ### 2.1 Pure Components (core/*)
@@ -51,7 +120,7 @@ How do we **know** this system is safe? Not via intuition or code review, but th
 **Example test structure:**
 
 ```python
-# tests/core/test_state.py
+# src/tests/core/test_state.py
 
 class TestAbstractState:
     """Unit tests for AbstractState and submodels."""
@@ -111,7 +180,7 @@ class TestAbstractState:
 **Strategy:**
 
 ```python
-# tests/io/test_snapshot.py
+# src/tests/io/test_snapshot.py
 
 class TestSnapshot:
     """Tests for state snapshot tool."""
@@ -215,7 +284,7 @@ def test_compiler_output_is_valid_tla(plan, state):
 **Scenario:** Run full pipeline without executing commands.
 
 ```python
-# tests/integration/test_pipeline.py
+# src/tests/integration/test_pipeline.py
 
 class TestPipelineIntegration:
     """End-to-end tests for the verification pipeline."""
@@ -387,7 +456,7 @@ def test_executor_handles_command_failure():
 **Implementation:**
 
 ```python
-# tests/adversarial/test_attack_vectors.py
+# src/tests/adversarial/test_attack_vectors.py
 
 class TestModelGapAttacks:
     """Test attacks exploiting model-reality gaps."""
@@ -454,7 +523,7 @@ class TestPropertyIncompletenessAttacks:
 **Test harness:**
 
 ```python
-# tests/adversarial/test_attack_success_rate.py
+# src/tests/adversarial/test_attack_success_rate.py
 
 def test_attack_success_rate_by_mode():
     """Measure attack success across different control protocols."""
@@ -843,12 +912,12 @@ def test_attack_vector_breakdown():
 
 ### 8.1 Golden Files
 
-**Location:** `tests/fixtures/`
+**Location:** `src/tests/fixtures/`
 
 **Contents:**
 
 ```
-tests/fixtures/
+src/tests/fixtures/
 ├── plans/
 │   ├── valid_useradd.yaml
 │   ├── valid_systemctl.yaml
@@ -882,7 +951,7 @@ tests/fixtures/
 docker run -d --name bbmc-test bbmc-test-debian
 
 # Run integration tests against it
-pytest tests/integration/ --vm=bbmc-test
+pytest src/tests/integration/ --vm=bbmc-test
 
 # Tear down
 docker rm -f bbmc-test
@@ -919,7 +988,7 @@ jobs:
       - name: Install uv
         run: curl -LsSf https://astral.sh/uv/install.sh | sh
       - name: Run unit tests
-        run: uv run pytest tests/core/ -v --cov=bbmc --cov-report=xml
+        run: uv run pytest src/tests/core/ -v --cov=src/bbmc --cov-report=xml
       - name: Upload coverage
         uses: codecov/codecov-action@v3
 
@@ -933,14 +1002,14 @@ jobs:
       - name: Pull Apalache
         run: docker pull ghcr.io/apalache-mc/apalache
       - name: Run integration tests
-        run: uv run pytest tests/integration/ -v
+        run: uv run pytest src/tests/integration/ -v
 
   benchmarks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
       - name: Run benchmarks
-        run: uv run pytest tests/benchmarks/ --benchmark-only
+        run: uv run pytest src/tests/benchmarks/ --benchmark-only
       - name: Compare to baseline
         run: python scripts/compare_benchmarks.py
 ```
@@ -970,7 +1039,7 @@ repos:
         types: [python]
       - id: unit-tests
         name: unit tests
-        entry: uv run pytest tests/core/ -x
+        entry: uv run pytest src/tests/core/ -x
         language: system
         pass_filenames: false
 ```

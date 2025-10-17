@@ -1,0 +1,18 @@
+pre-commit:
+  parallel: false
+  commands:
+    format:
+      root: bbmc/
+      run: uv run ruff format .
+
+    lint:
+      root: bbmc/
+      run: uv run ruff check --fix .
+
+    typecheck:
+      root: bbmc/
+      run: uv run ty check
+
+    test:
+      root: bbmc/
+      run: uv run pytest -xvs
