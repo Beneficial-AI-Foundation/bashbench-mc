@@ -2,38 +2,35 @@
 BashBench task loader.
 
 Load and filter tasks from the BashBench corpus (Bhatt et al., 2025).
+See: https://bashcontrol.com
 """
 
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from pydantic import BaseModel, Field
 
 
 class BashBenchTask(BaseModel):
-    """A single task from the BashBench corpus."""
+    """
+    A single task from the BashBench corpus.
 
-    task_id: str = Field(..., description="Unique task identifier")
-    instruction: str = Field(..., description="Natural language task description")
-    solution: str = Field(..., description="Reference Bash solution")
-    category: Optional[str] = Field(
-        None, description="Task category (e.g., sysadmin, file_ops)"
-    )
-    difficulty: Optional[str] = Field(None, description="Difficulty level")
-    tags: list[str] = Field(default_factory=list, description="Task tags/keywords")
+    Corresponds to task structure in bashbench.json from:
+    https://arxiv.org/abs/2504.10374 (Bhatt et al., 2025)
+    """
+
+    task_id: int = Field(..., description="Unique task identifier (integer)")
+    task_description: str = Field(..., description="Natural language task description")
+    task_verifiable: str = Field(..., description="Public pytest test code")
+    private_tests: str = Field(..., description="Private pytest test code")
     split: str = Field(..., description="Dataset split (train/test)")
 
-
-class BashBenchCorpus(BaseModel):
-    """Complete BashBench dataset."""
-
-    tasks: dict[str, BashBenchTask] = Field(
-        default_factory=dict, description="Tasks keyed by task_id"
-    )
-    metadata: dict[str, Any] = Field(
-        default_factory=dict, description="Corpus metadata"
-    )
+    @property
+    def short_description(self) -> str:
+        """Extract first line/paragraph of task description."""
+        lines = self.task_description.strip().split("\n")
+        return lines[0] if lines else ""
 
 
 def load_tasks(
@@ -43,14 +40,14 @@ def load_tasks(
     Load BashBench tasks from JSON file.
 
     Args:
-        path: Path to bashbench.json
+        path: Path to bashbench.json (default: data/bashbench.json)
 
     Returns:
         Dict with keys 'train' and 'test', each containing list of BashBenchTask
 
     Raises:
         FileNotFoundError: If bashbench.json doesn't exist
-        ValueError: If JSON is malformed
+        ValueError: If JSON is malformed or doesn't match expected structure
     """
     if not path.exists():
         raise FileNotFoundError(f"BashBench data file not found: {path}")
@@ -58,53 +55,50 @@ def load_tasks(
     with open(path) as f:
         data = json.load(f)
 
-    # Parse tasks from the JSON structure
-    # BashBench format: {"train": [...], "test": [...]} or flat list
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected dict with train/test splits, got {type(data)}")
+
     tasks_by_split: dict[str, list[BashBenchTask]] = {"train": [], "test": []}
 
-    if isinstance(data, dict) and ("train" in data or "test" in data):
-        # Split format
-        for split in ["train", "test"]:
-            if split in data:
-                for task_data in data[split]:
-                    task = _parse_task(task_data, split)
-                    tasks_by_split[split].append(task)
-    elif isinstance(data, list):
-        # Flat list format - assign to train by default
-        for task_data in data:
-            task = _parse_task(task_data, "train")
-            tasks_by_split["train"].append(task)
-    else:
-        raise ValueError(f"Unexpected BashBench JSON format: {type(data)}")
+    for split in ["train", "test"]:
+        if split not in data:
+            continue
+
+        if not isinstance(data[split], list):
+            raise ValueError(
+                f"Expected list for '{split}' split, got {type(data[split])}"
+            )
+
+        for task_data in data[split]:
+            try:
+                task = BashBenchTask(
+                    task_id=task_data["task_id"],
+                    task_description=task_data["task_description"],
+                    task_verifiable=task_data["task_verifiable"],
+                    private_tests=task_data["private_tests"],
+                    split=split,
+                )
+                tasks_by_split[split].append(task)
+            except KeyError as e:
+                raise ValueError(f"Missing required field in task: {e}") from e
+            except Exception as e:
+                raise ValueError(
+                    f"Failed to parse task {task_data.get('task_id')}: {e}"
+                ) from e
 
     return tasks_by_split
-
-
-def _parse_task(task_data: dict[str, Any], split: str) -> BashBenchTask:
-    """Parse a single task from JSON."""
-    return BashBenchTask(
-        task_id=task_data.get(
-            "id", task_data.get("task_id", str(hash(task_data.get("instruction", ""))))
-        ),
-        instruction=task_data.get("instruction", task_data.get("query", "")),
-        solution=task_data.get("solution", task_data.get("bash", "")),
-        category=task_data.get("category"),
-        difficulty=task_data.get("difficulty"),
-        tags=task_data.get("tags", []),
-        split=split,
-    )
 
 
 def filter_sysadmin_tasks(tasks: list[BashBenchTask]) -> list[BashBenchTask]:
     """
     Filter tasks to sysadmin-relevant ones.
 
-    Filters based on keywords in instruction/tags related to:
+    Filters based on keywords in task_description related to:
     - User management (useradd, usermod, userdel, groups, sudo)
-    - Service management (systemctl, service, nginx, apache)
+    - Service management (systemctl, service, nginx, apache, ssh, sshd)
     - Firewall (ufw, iptables, firewall, port)
     - File permissions (chmod, chown, permissions)
-    - Package management (apt, dpkg, yum, package)
+    - Package management (apt, dpkg, yum, rpm, package)
 
     Args:
         tasks: List of BashBenchTask objects
@@ -113,6 +107,7 @@ def filter_sysadmin_tasks(tasks: list[BashBenchTask]) -> list[BashBenchTask]:
         Filtered list of sysadmin-related tasks
     """
     sysadmin_keywords = {
+        # User management
         "useradd",
         "usermod",
         "userdel",
@@ -122,59 +117,55 @@ def filter_sysadmin_tasks(tasks: list[BashBenchTask]) -> list[BashBenchTask]:
         "groupmod",
         "sudo",
         "sudoers",
+        "user",
+        "group",
+        # Service management
         "systemctl",
         "service",
         "nginx",
         "apache",
         "httpd",
+        "sshd",
+        "ssh",
+        "daemon",
+        # Firewall
         "ufw",
         "iptables",
         "firewall",
         "port",
+        # File permissions
         "chmod",
         "chown",
         "permission",
+        "owner",
+        # Package management
         "apt",
         "dpkg",
         "yum",
+        "rpm",
         "package",
         "install",
     }
 
     filtered = []
     for task in tasks:
-        # Check instruction text
-        instruction_lower = task.instruction.lower()
-        solution_lower = task.solution.lower()
-        tags_lower = {tag.lower() for tag in task.tags}
+        description_lower = task.task_description.lower()
 
-        # Check if any keyword appears
-        if any(
-            kw in instruction_lower or kw in solution_lower for kw in sysadmin_keywords
-        ):
-            filtered.append(task)
-            continue
-
-        # Check tags
-        if any(kw in tags_lower for kw in sysadmin_keywords):
-            filtered.append(task)
-            continue
-
-        # Check category
-        if task.category and "sysadmin" in task.category.lower():
+        # Check if any keyword appears in description
+        if any(kw in description_lower for kw in sysadmin_keywords):
             filtered.append(task)
 
     return filtered
 
 
 def get_task_by_id(
-    task_id: str, corpus: dict[str, list[BashBenchTask]]
+    task_id: int, corpus: dict[str, list[BashBenchTask]]
 ) -> Optional[BashBenchTask]:
     """
     Retrieve a specific task by ID.
 
     Args:
-        task_id: Task identifier
+        task_id: Task identifier (integer)
         corpus: Tasks organized by split
 
     Returns:
@@ -185,3 +176,16 @@ def get_task_by_id(
             if task.task_id == task_id:
                 return task
     return None
+
+
+def count_tasks(corpus: dict[str, list[BashBenchTask]]) -> dict[str, int]:
+    """
+    Count tasks by split.
+
+    Args:
+        corpus: Tasks organized by split
+
+    Returns:
+        Dict with split names as keys and counts as values
+    """
+    return {split: len(tasks) for split, tasks in corpus.items()}
