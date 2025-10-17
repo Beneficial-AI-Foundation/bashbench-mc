@@ -275,8 +275,43 @@ apalache check MySpec.tla
 
 ### Implementation Tracks
 
-- **Track 1 modules (T0-T12):** `core/`, `io/`, `agents/planner.py`, `bashbench/`
-- **Track 2 modules (T13-T16):** `agents/adversarial.py`, `control/suspicion.py`, `control/resampling.py`, `tests/adversarial/`
+**Track 1 (T0-T12) - Implemented:**
+- **Core modules:** `core/dsl.py`, `core/ltl.py`, `core/compiler.py`, `core/state.py`, `core/properties.py`
+- **I/O layer:** `io/snapshot.py`, `io/modelchecker.py`
+- **BashBench integration (T8):** `bashbench/loader.py`, `bashbench/mapper.py`
+- **Pipeline orchestration:** `pipeline.py`
+- **Scripts:** `scripts/example_plan.py`, `scripts/verify_plan.py`
+- **Tests:** `tests/core/`, `tests/io/`, `tests/bashbench/`, `tests/integration/`
+
+**Track 1 (T9-T12) - Planned:**
+- **Planner agent:** `agents/planner.py` (not yet implemented)
+- Additional integration and end-to-end tests
+
+**Track 2 (T13-T16) - Planned:**
+- **Adversarial agent:** `agents/adversarial.py` (not yet implemented)
+- **Suspicion scoring:** `control/suspicion.py` (not yet implemented)
+- **Resampling protocol:** `control/resampling.py` (not yet implemented)
+- **Adversarial tests:** `tests/adversarial/` (not yet implemented)
+
+---
+
+## 13) Claude Code Integration (.claude/ Directory)
+
+This project includes Claude Code-specific tooling for enhanced AI-assisted development:
+
+**Slash Commands** (`.claude/commands/`):
+- `/check-bashbench` - Look up BashBench task details, success criteria, and atom mappings
+- `/new-property` - Interactive wizard for adding new LTL properties to the codebase
+- `/test-property` - Generate minimal TLA+ spec to test a property with Apalache
+
+**Hooks** (`.claude/hooks/`):
+- `post-edit.sh` - Auto-runs the linting trinity (ruff check, ruff format, ty check) after Python file edits
+
+**Settings** (`.claude/settings.local.json`):
+- Pre-approved tool permissions for common development tasks
+- Allows WebFetch access to bashcontrol.com and alignment research sites
+
+**Usage:** These features are automatically detected and used by Claude Code. Hooks execute transparently; slash commands are invoked with `/command-name`.
 
 ---
 

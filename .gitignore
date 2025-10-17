@@ -25,3 +25,4 @@ artifacts/
 *.cfg
 
 *_DELIVERY.md
+.claude/settings.local.json
