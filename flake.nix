@@ -31,6 +31,7 @@
                 typst
                 typstyle
                 nodejs_24
+                pnpm
                 prettier
                 nixfmt
                 lefthook
